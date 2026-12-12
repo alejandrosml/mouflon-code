@@ -106,9 +106,9 @@ fn raster(pieces: &[Vec<Vec2>], origin: Vec2, columns: usize, rows: usize) -> Ve
                 }
             }
             crossings.sort_by(f32::total_cmp);
-            for pair in crossings.chunks_exact(2) {
-                let first = ((pair[0] - origin.x) / STEP - 0.5).ceil().max(0.0) as usize;
-                let last = ((pair[1] - origin.x) / STEP - 0.5).floor();
+            for &[enter, leave] in crossings.as_chunks::<2>().0 {
+                let first = ((enter - origin.x) / STEP - 0.5).ceil().max(0.0) as usize;
+                let last = ((leave - origin.x) / STEP - 0.5).floor();
                 if last < 0.0 {
                     continue;
                 }
