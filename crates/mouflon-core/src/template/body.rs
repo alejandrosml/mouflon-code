@@ -231,6 +231,117 @@ pub struct Fleece {
     /// mèches en sort (sur le dos ; ailleurs, dans les proportions des
     /// épaisseurs plus haut), et ce qu'elles pèsent.
     pub growth: Option<WoolGrowth>,
+    /// Comment ses mèches et sa laine varient sur le flanc, quand on l'a
+    /// mesuré (voir [`Regions`]) : l'épaisseur du tronc et la longueur de
+    /// chaque mèche en suivent les proportions, autour de celle du dos.
+    pub regions: Option<Regions>,
+}
+
+/// Comment une toison varie sur le flanc : la longueur de ses fibres longues
+/// et le poids de sa laine par centimètre carré, mesurés en neuf endroits,
+/// trois rangées (du haut, près de la ligne du dos, au bas, vers le ventre)
+/// de trois colonnes (de l'arrière, vers la cuisse, à l'avant, vers
+/// l'épaule). Seules comptent leurs proportions : chaque valeur se lit par
+/// rapport à la moyenne des neuf.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Regions {
+    /// La longueur des fibres longues (cm), rangée par rangée, du haut au
+    /// bas, chacune de l'arrière à l'avant.
+    pub length: [[f32; 3]; 3],
+    /// Le poids de laine par centimètre carré (g), rangé de même.
+    pub weight: [[f32; 3]; 3],
+}
+
+impl Regions {
+    /// Le Blackface écossais, une laine longue et grossière à deux couches
+    /// (Doney et Smith 1961, figure 1 : vingt-trois brebis ; l'animal y est
+    /// tourné vers la droite) : les fibres les plus longues vers l'épaule
+    /// (1,06 fois la moyenne), les plus courtes en bas vers la cuisse
+    /// (0,91) ; le plus de laine en haut de l'épaule (1,37), le moins au
+    /// milieu du flanc (0,83).
+    pub const SCOTTISH_BLACKFACE: Self = Self {
+        length: [
+            [15.53, 15.58, 16.58],
+            [15.21, 15.95, 16.51],
+            [14.11, 15.52, 15.22],
+        ],
+        weight: [
+            [0.294, 0.247, 0.351],
+            [0.246, 0.213, 0.276],
+            [0.224, 0.223, 0.231],
+        ],
+    };
+
+    /// La longueur des mèches en ce point du dessin, par rapport à leur
+    /// moyenne sur le flanc. `flank` est la boîte du tronc nu (son coin du
+    /// haut et de l'arrière, puis celui du bas et de l'avant : l'animal
+    /// regarde vers les x croissants) ; les neuf endroits sont au milieu de
+    /// ses neuf cases. Entre eux, la valeur passe en ligne droite ; au-delà,
+    /// elle reste celle du bord le plus proche.
+    #[must_use]
+    pub fn length_at(&self, flank: (Vec2, Vec2), point: Vec2) -> f32 {
+        on_flank(&self.length, flank, point)
+    }
+
+    /// Le poids de laine par centimètre carré en ce point, par rapport à sa
+    /// moyenne sur le flanc (voir [`Regions::length_at`]).
+    #[must_use]
+    pub fn weight_at(&self, flank: (Vec2, Vec2), point: Vec2) -> f32 {
+        on_flank(&self.weight, flank, point)
+    }
+
+    /// Le plus petit et le plus grand des neuf, par rapport à leur moyenne :
+    /// pour la longueur, puis pour le poids.
+    #[must_use]
+    pub fn spread(&self) -> ((f32, f32), (f32, f32)) {
+        let range = |grid: &[[f32; 3]; 3]| {
+            let mean = grid.iter().flatten().sum::<f32>() / 9.0;
+            grid.iter()
+                .flatten()
+                .fold((f32::MAX, f32::MIN), |(low, high), &value| {
+                    (low.min(value / mean), high.max(value / mean))
+                })
+        };
+        (range(&self.length), range(&self.weight))
+    }
+}
+
+/// Une grille de neuf mesures du flanc lue en un point, par rapport à sa
+/// moyenne (voir [`Regions::length_at`]).
+fn on_flank(grid: &[[f32; 3]; 3], (low, high): (Vec2, Vec2), point: Vec2) -> f32 {
+    let mean = grid.iter().flatten().sum::<f32>() / 9.0;
+    // La place dans la grille, en cases : les mesures sont aux milieux,
+    // 0,5, 1,5 et 2,5 ; on compte à partir du premier milieu.
+    let place = |at: f32, from: f32, to: f32| {
+        if to > from {
+            (3.0 * (at - from) / (to - from) - 0.5).clamp(0.0, 2.0)
+        } else {
+            1.0
+        }
+    };
+    let column = place(point.x, low.x, high.x);
+    let row = place(point.y, low.y, high.y);
+    let (c, r) = (column.floor().min(1.0), row.floor().min(1.0));
+    let (fc, fr) = (column - c, row - r);
+    let (c, r) = (c as usize, r as usize);
+    let top = grid[r][c] * (1.0 - fc) + grid[r][c + 1] * fc;
+    let bottom = grid[r + 1][c] * (1.0 - fc) + grid[r + 1][c + 1] * fc;
+    (top * (1.0 - fr) + bottom * fr) / mean
+}
+
+/// La boîte d'un contour : son coin du haut et de l'arrière, puis celui du
+/// bas et de l'avant.
+#[must_use]
+pub fn bounds(outline: &[Vec2]) -> (Vec2, Vec2) {
+    outline.iter().fold(
+        (Vec2::new(f32::MAX, f32::MAX), Vec2::new(f32::MIN, f32::MIN)),
+        |(low, high), point| {
+            (
+                Vec2::new(low.x.min(point.x), low.y.min(point.y)),
+                Vec2::new(high.x.max(point.x), high.y.max(point.y)),
+            )
+        },
+    )
 }
 
 impl Fleece {
@@ -477,6 +588,10 @@ pub struct Body {
     pub fibre: Option<f32>,
     /// Sa pousse et son poids, quand on les connaît.
     pub growth: Option<WoolGrowth>,
+    /// Comment elle varie sur le flanc, quand on l'a mesuré : la longueur
+    /// d'une mèche en un point est `staple` fois [`Regions::length_at`], sur
+    /// la boîte du tronc nu ([`bounds`] de `trunk`).
+    pub regions: Option<Regions>,
     /// La laine du bas des pattes, quand elle descend sous le carpe et le
     /// jarret, devant puis derrière (vide sinon) : elle tourne avec le bas
     /// de la patte.
@@ -794,24 +909,33 @@ impl Body {
                 ((-point.y - limit * measures.withers) / (4.0 * unit)).clamp(0.0, 1.0)
             };
             let hind_limit = |index: usize, deep: f32| deep * above(thigh[index], fleece.legs.1);
+            // L'épaisseur du tronc, nœud par nœud : celle de sa région, dans
+            // les proportions mesurées sur le flanc, quand on les connaît.
+            let flank = bounds(&trunk);
+            let at = |index: usize, part: f32| {
+                let relative = fleece
+                    .regions
+                    .map_or(1.0, |regions| regions.length_at(flank, trunk[index]));
+                standing(long(part) * relative)
+            };
             let mut trunk_wool = inflate(
                 &trunk,
                 &[
-                    back,
-                    back,
-                    back,
-                    back,
-                    0.8 * back,
-                    rear,
+                    at(0, fleece.back),
+                    at(1, fleece.back),
+                    at(2, fleece.back),
+                    at(3, fleece.back),
+                    0.8 * at(4, fleece.back),
+                    at(5, fleece.breech),
                     0.0,
-                    under,
-                    under,
-                    under,
-                    under,
-                    under,
-                    front,
-                    front,
-                    back,
+                    at(7, fleece.belly),
+                    at(8, fleece.belly),
+                    at(9, fleece.belly),
+                    at(10, fleece.belly),
+                    at(11, fleece.belly),
+                    at(12, fleece.chest),
+                    at(13, fleece.chest),
+                    at(14, fleece.back),
                 ],
             );
             // De longues mèches pendent : sous le ventre, elles tombent toutes
@@ -1026,6 +1150,7 @@ impl Body {
             }),
             fibre: flesh.fleece.and_then(|fleece| fleece.fibre),
             growth: flesh.fleece.and_then(|fleece| fleece.growth),
+            regions: flesh.fleece.and_then(|fleece| fleece.regions),
             shank_wool,
             joint_wool,
         }
@@ -1326,6 +1451,7 @@ pub(super) mod tests {
             head: None,
             fibre: None,
             growth: None,
+            regions: None,
         }),
     };
 
@@ -1755,6 +1881,91 @@ pub(super) mod tests {
             ..fleece
         };
         assert!((bare.staple(0.28, 37.0) - 0.28 * 37.0).abs() < 1e-4);
+    }
+
+    #[test]
+    fn a_blackface_fleece_is_longest_towards_the_shoulder_and_shortest_low_towards_the_thigh() {
+        let regions = Regions::SCOTTISH_BLACKFACE;
+        // Un flanc de 90 sur 30, du haut et de l'arrière au bas et à l'avant.
+        let flank = (Vec2::new(0.0, -90.0), Vec2::new(90.0, -60.0));
+        let site = |column: f32, row: f32| {
+            Vec2::new(
+                90.0 * (column + 0.5) / 3.0,
+                -90.0 + 30.0 * (row + 0.5) / 3.0,
+            )
+        };
+        // Aux neuf endroits, les mesures, par rapport à leur moyenne
+        // (15,58 cm, 0,256 g/cm²).
+        let near = |a: f32, b: f32| (a - b).abs() < 2e-3;
+        assert!(near(
+            regions.length_at(flank, site(2.0, 0.0)),
+            16.58 / 15.58
+        ));
+        assert!(near(
+            regions.length_at(flank, site(0.0, 2.0)),
+            14.11 / 15.58
+        ));
+        assert!(near(
+            regions.length_at(flank, site(1.0, 1.0)),
+            15.95 / 15.58
+        ));
+        assert!(near(
+            regions.weight_at(flank, site(2.0, 0.0)),
+            0.351 / 0.256
+        ));
+        assert!(near(
+            regions.weight_at(flank, site(1.0, 1.0)),
+            0.213 / 0.256
+        ));
+        let ((short, long), (light, heavy)) = regions.spread();
+        assert!(near(short, 14.11 / 15.58) && near(long, 16.58 / 15.58));
+        assert!((light - 0.83).abs() < 0.01 && (heavy - 1.37).abs() < 0.01);
+        // Entre deux endroits, à mi-chemin ; au-delà du flanc, le bord.
+        let between = regions.length_at(flank, (site(1.0, 0.0) + site(2.0, 0.0)) * 0.5);
+        assert!(near(between, 0.5 * (15.58 + 16.58) / 15.58));
+        assert!(near(
+            regions.length_at(flank, Vec2::new(200.0, -200.0)),
+            16.58 / 15.58
+        ));
+        // Une toison de même longueur partout n'a pas de régions.
+        let mean = (0..3)
+            .flat_map(|row| (0..3).map(move |column| (column, row)))
+            .map(|(column, row)| regions.length_at(flank, site(column as f32, row as f32)))
+            .sum::<f32>()
+            / 9.0;
+        assert!(near(mean, 1.0));
+    }
+
+    #[test]
+    fn a_fleece_measured_by_region_stands_taller_at_the_withers_than_at_the_croup() {
+        let s = Stance::new(&RAM, &BUILD, &SPINE).expect("un squelette");
+        let long = |regions: Option<Regions>| {
+            let fleece = FLESH.fleece.map(|fleece| Fleece {
+                back: 0.32,
+                belly: 0.32,
+                breech: 0.32,
+                chest: 0.32,
+                fibre: Some(36.0),
+                regions,
+                ..fleece
+            });
+            Body::new(&s, &RAM, &SKULL, &Flesh { fleece, ..FLESH })
+        };
+        let (even, measured) = (long(None), long(Some(Regions::SCOTTISH_BLACKFACE)));
+        let flank = bounds(&even.trunk);
+        let thick = |body: &Body, index: usize| (body.wool[3][index] - body.trunk[index]).length();
+        // Le garrot (0) et la croupe (3) : l'épaisseur de chacun suit la
+        // longueur des mèches à cet endroit du flanc.
+        for index in [0, 3] {
+            let expected = Regions::SCOTTISH_BLACKFACE.length_at(flank, even.trunk[index]);
+            let ratio = thick(&measured, index) / thick(&even, index);
+            assert!(
+                (ratio - expected).abs() < 0.01,
+                "{index} {ratio} {expected}"
+            );
+        }
+        assert!(thick(&measured, 0) > 1.02 * thick(&measured, 3));
+        assert_eq!(measured.regions, Some(Regions::SCOTTISH_BLACKFACE));
     }
 
     #[test]

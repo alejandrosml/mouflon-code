@@ -29,13 +29,27 @@ pub(super) struct Field {
 impl Field {
     /// Le matelas de hauteur `height` sur la peau faite de ces morceaux (des
     /// contours fermés), sur la boîte `low`–`high` agrandie de `margin`.
+    #[cfg(test)]
     pub(super) fn new(
         pieces: &[Vec<Vec2>],
         height: f32,
+        bounds: (Vec2, Vec2),
+        margin: f32,
+    ) -> Self {
+        Self::varying(pieces, &|_| height, height, bounds, margin)
+    }
+
+    /// Le matelas dont la hauteur change d'un endroit à l'autre (`height`,
+    /// lue en chaque case ; `highest` au plus) : la sous-laine monte moins
+    /// haut là où les mèches sont plus courtes.
+    pub(super) fn varying(
+        pieces: &[Vec<Vec2>],
+        height: &dyn Fn(Vec2) -> f32,
+        highest: f32,
         (low, high): (Vec2, Vec2),
         margin: f32,
     ) -> Self {
-        let grow = margin + height + 2.0 * STEP;
+        let grow = margin + highest + 2.0 * STEP;
         let origin = low - Vec2::new(grow, grow);
         let columns = (((high.x - low.x) + 2.0 * grow) / STEP).ceil().max(1.0) as usize + 1;
         let rows = (((high.y - low.y) + 2.0 * grow) / STEP).ceil().max(1.0) as usize + 1;
@@ -43,8 +57,16 @@ impl Field {
         // Hors de la peau, la distance à la peau ; le matelas est ce qui en est
         // à `height` au plus.
         let outside = squared_distance(&skin, columns, rows);
-        let reach = (height / STEP).powi(2);
-        let open: Vec<bool> = outside.iter().map(|&d| d > reach).collect();
+        let open: Vec<bool> = outside
+            .iter()
+            .enumerate()
+            .map(|(index, &d)| {
+                let (row, column) = (index / columns, index % columns);
+                let center =
+                    origin + Vec2::new((column as f32 + 0.5) * STEP, (row as f32 + 0.5) * STEP);
+                d > (height(center) / STEP).powi(2)
+            })
+            .collect();
         // Dans le matelas, la distance à son dehors.
         let inside = squared_distance(&open, columns, rows);
         let depth = inside.into_iter().map(|d| d.sqrt() * STEP).collect();

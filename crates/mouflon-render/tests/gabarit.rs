@@ -62,6 +62,7 @@ const FLESH: Flesh = Flesh {
         head: None,
         fibre: None,
         growth: None,
+        regions: None,
     }),
 };
 

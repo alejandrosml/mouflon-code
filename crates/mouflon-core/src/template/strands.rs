@@ -290,30 +290,56 @@ impl Skin {
     }
 
     /// Le matelas de cette hauteur sur cette peau.
+    #[cfg(test)]
     fn mat(&self, height: f32) -> Field {
         Field::new(&self.pieces, height, self.bounds, 1.0)
+    }
+
+    /// Le matelas d'une hauteur qui change d'un endroit à l'autre (au plus
+    /// `highest`).
+    fn mat_varying(&self, height: &dyn Fn(Vec2) -> f32, highest: f32) -> Field {
+        Field::varying(&self.pieces, height, highest, self.bounds, 1.0)
     }
 }
 
 /// Où pousse un morceau de laine : la peau du corps, ce que l'appelant garde
-/// (`keep`), et la demi-largeur du corps sous ce morceau, vu de face
+/// (`keep`), la demi-largeur du corps sous ce morceau, vu de face
 /// (`across`, en unités du dessin : la distance sur laquelle la peau se
 /// tourne vers nous depuis le bord de la vue ; l'infini pour un morceau à
 /// peu près rond, dont on prend alors la demi-épaisseur dans le plan du
-/// dessin).
+/// dessin), et la longueur de la toison selon l'endroit (`length`, par
+/// rapport à celle de la mèche ; `longest` au plus).
 pub(super) struct Ground<'a> {
     pub skin: &'a Skin,
     pub keep: &'a dyn Fn(Vec2) -> bool,
     pub across: f32,
+    pub length: &'a dyn Fn(Vec2) -> f32,
+    pub longest: f32,
+}
+
+/// Une toison de même longueur partout.
+fn uniform(_: Vec2) -> f32 {
+    1.0
 }
 
 impl<'a> Ground<'a> {
-    /// Un morceau à peu près rond.
+    /// Un morceau à peu près rond, d'une toison de même longueur partout.
     pub(super) fn round(skin: &'a Skin, keep: &'a dyn Fn(Vec2) -> bool) -> Self {
         Self {
             skin,
             keep,
             across: f32::INFINITY,
+            length: &uniform,
+            longest: 1.0,
+        }
+    }
+
+    /// Le même, d'une toison dont la longueur change selon l'endroit.
+    pub(super) fn growing(self, length: &'a dyn Fn(Vec2) -> f32, longest: f32) -> Self {
+        Self {
+            length,
+            longest,
+            ..self
         }
     }
 }
@@ -449,7 +475,7 @@ impl Hang {
 fn roots(
     wool: &[Vec2],
     mat: &Field,
-    (base, width): (f32, f32),
+    (height, width): (&dyn Fn(Vec2) -> f32, f32),
     ground: &Ground,
     rng: &mut Rng,
 ) -> Vec<Root> {
@@ -488,7 +514,8 @@ fn roots(
     let mut kept: Vec<Root> = Vec::new();
     for at in candidates {
         // Le sens du dehors du matelas, et la distance au bord de la peau
-        // (sous le matelas) dans ce sens.
+        // (sous le matelas, haut ici de `base`) dans ce sens.
+        let base = height(at);
         let outward = mat.outward(at);
         let distance = (mat.depth(at) - base).max(0.0);
         let half = (0.5 * ground.skin.chord(at, outward)).min(ground.across);
@@ -538,21 +565,40 @@ pub(super) fn strands(wool: &[Vec2], lock: Lock, ground: &Ground, seed: u64) -> 
     if wool.len() < 3 || lock.length <= 0.0 || lock.width <= 0.0 {
         return Vec::new();
     }
-    let mat = ground.skin.mat(lock.base);
+    // Chaque mèche a la longueur de la toison là où est sa racine (au
+    // deux-centième près) : ses fibres longues comme sa sous-laine, et donc
+    // le matelas qu'elle fait, plus ou moins haut. La longueur de pliage,
+    // elle, est celle de la fibre : une mèche plus longue pend davantage.
+    let relative = |point: Vec2| ((ground.length)(point) * 200.0).round() / 200.0;
+    let height = |point: Vec2| lock.base * relative(point);
+    let mat = ground
+        .skin
+        .mat_varying(&height, lock.base * ground.longest.max(1.0));
     let mut rng = Rng::new(seed);
-    let roots = roots(wool, &mat, (lock.base, lock.width), ground, &mut rng);
-    let hanging = (lock.length - lock.base).max(0.1 * lock.length);
-    let hang = Hang::new(hanging / lock.bend.max(1e-3));
+    let roots = roots(wool, &mat, (&height, lock.width), ground, &mut rng);
     let left = wool.iter().fold(f32::MAX, |low, point| low.min(point.x));
-    let mut all: Vec<Strand> = roots
-        .iter()
-        .map(|root| {
-            let column = ((root.at.x - left) / (CLUMP * lock.width)).floor() as i64;
-            let mut strand = strand(root, lock, &hang, &mat, &mut rng);
-            strand.clump = clump_of(column, seed);
-            strand
-        })
-        .collect();
+    let mut hangs: Vec<(f32, Hang)> = Vec::new();
+    let mut all: Vec<Strand> = Vec::with_capacity(roots.len());
+    for root in &roots {
+        let here = relative(root.at);
+        let lock = Lock {
+            length: lock.length * here,
+            base: lock.base * here,
+            ..lock
+        };
+        let index = match hangs.iter().position(|(key, _)| *key == here) {
+            Some(index) => index,
+            None => {
+                let hanging = (lock.length - lock.base).max(0.1 * lock.length);
+                hangs.push((here, Hang::new(hanging / lock.bend.max(1e-3))));
+                hangs.len() - 1
+            }
+        };
+        let column = ((root.at.x - left) / (CLUMP * lock.width)).floor() as i64;
+        let mut strand = strand(root, lock, &hangs[index].1, &mat, &mut rng);
+        strand.clump = clump_of(column, seed);
+        all.push(strand);
+    }
     // Les rangées, par le haut visible de chaque mèche : les plus basses
     // d'abord.
     all.sort_by(|a, b| b.crest[0].y.total_cmp(&a.crest[0].y));
@@ -924,7 +970,7 @@ mod tests {
         let roots = roots(
             &mat(lock.base),
             &skin.mat(lock.base),
-            (lock.base, lock.width),
+            (&|_| lock.base, lock.width),
             &ground,
             &mut rng,
         );
@@ -983,15 +1029,14 @@ mod tests {
             })
             .collect();
         let ground = Ground {
-            skin: &skin,
-            keep: &|_| true,
             across: 11.0,
+            ..Ground::round(&skin, &|_| true)
         };
         let mut rng = Rng::new(9);
         let roots = roots(
             &wool,
             &skin.mat(lock.base),
-            (lock.base, lock.width),
+            (&|_| lock.base, lock.width),
             &ground,
             &mut rng,
         );
@@ -1054,6 +1099,63 @@ mod tests {
             .collect::<Vec<_>>();
         assert!(!middle.is_empty());
         assert!(middle.iter().all(|strand| strand.base.is_empty()));
+    }
+
+    #[test]
+    fn a_lock_grows_as_long_as_the_fleece_where_its_root_is_and_its_undercoat_with_it() {
+        let lock = Lock::of(12.0, 36.0, 1.0);
+        let skin = barrel_skin();
+        // Une toison plus courte à gauche du milieu (30), plus longue à droite.
+        let length = |point: Vec2| if point.x < 30.0 { 0.75 } else { 1.25 };
+        let ground = Ground::round(&skin, &|_| true).growing(&length, 1.25);
+        let rows = strands(&mat(1.25 * lock.base), lock, &ground, 7);
+        let all: Vec<&Strand> = rows.iter().flatten().collect();
+        // Sur le flanc, à mi-hauteur : ce qui pend de chaque mèche est aussi
+        // long que ses fibres longues moins son matelas (0,75 et 1,25 fois
+        // celui de la mèche : 1,67 fois plus d'un côté que de l'autre). Plus
+        // courte, elle se tient plus loin de la verticale : elle descend
+        // moins encore.
+        let hanging = |from: f32, to: f32| {
+            let kept: Vec<(f32, f32)> = all
+                .iter()
+                .filter(|strand| {
+                    let top = strand.crest[0];
+                    top.x > from && top.x < to && (top.y - 15.0).abs() < 4.0
+                })
+                .map(|strand| {
+                    let arc = strand
+                        .crest
+                        .windows(2)
+                        .map(|pair| (pair[1] - pair[0]).length())
+                        .sum::<f32>();
+                    (
+                        arc,
+                        strand.crest[strand.crest.len() - 1].y - strand.crest[0].y,
+                    )
+                })
+                .collect();
+            assert!(kept.len() > 3, "{from} {to} {}", kept.len());
+            let count = kept.len() as f32;
+            (
+                kept.iter().map(|k| k.0).sum::<f32>() / count,
+                kept.iter().map(|k| k.1).sum::<f32>() / count,
+            )
+        };
+        let ((short, short_drop), (long, long_drop)) = (hanging(8.0, 24.0), hanging(36.0, 52.0));
+        assert!(long > 1.45 * short && long < 1.9 * short, "{short} {long}");
+        assert!(
+            long_drop / short_drop > long / short,
+            "{short_drop} {long_drop}"
+        );
+        // Sur le dos, la sous-laine monte moins haut là où la toison est
+        // plus courte.
+        let highest = |from: f32, to: f32| {
+            all.iter()
+                .filter(|strand| strand.crest[0].x > from && strand.crest[0].x < to)
+                .flat_map(|strand| strand.outline.iter())
+                .fold(f32::MAX, |top, point| top.min(point.y))
+        };
+        assert!(highest(36.0, 52.0) < highest(8.0, 24.0) - 0.2 * lock.base);
     }
 
     #[test]

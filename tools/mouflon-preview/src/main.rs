@@ -118,8 +118,8 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use mouflon_core::template::{
-    Body, Coat, Ear, Fleece, Flesh, HeadWool, Horn, Measures, Stance, Udder, WoolGrowth, cut,
-    drawing, sheep, smooth,
+    Body, Coat, Ear, Fleece, Flesh, HeadWool, Horn, Measures, Regions, Stance, Udder, WoolGrowth,
+    cut, drawing, sheep, smooth,
 };
 use mouflon_core::{
     Age, Flock, Gesture, Input, LedgeOptions, Particle, ParticleKind, Pet, PetEvent, PetView,
@@ -864,6 +864,11 @@ fn template_flesh(def: &mouflon_core::PetDef) -> Option<Flesh> {
                     clean: 0.78,
                     weight: if ram { 102.5 } else { 80.0 },
                 }),
+                // Selon la région du corps : rien de mesuré sur le Nez noir ;
+                // les proportions de la laine la plus proche qui l'ait été,
+                // longue, grossière et à deux couches, celle du Blackface
+                // écossais.
+                regions: Some(Regions::SCOTTISH_BLACKFACE),
             }),
         });
     }
@@ -917,6 +922,7 @@ fn template_flesh(def: &mouflon_core::PetDef) -> Option<Flesh> {
             head: None,
             fibre: None,
             growth: None,
+            regions: None,
         }),
     };
     let ewe = def.sex_ratio == SexRatio::FEMALE;
@@ -953,6 +959,7 @@ fn template_flesh(def: &mouflon_core::PetDef) -> Option<Flesh> {
                 head: None,
                 fibre: None,
                 growth: None,
+                regions: None,
             }),
             ..texel
         });
@@ -1750,6 +1757,18 @@ fn skin_figures(stance: &Stance, measures: &Measures, body: &Body) -> Vec<String
             fibres,
             grams,
         ));
+        if let Some(regions) = &body.regions {
+            // Sur le flanc : des fibres aussi nombreuses par mèche que le
+            // poids de laine par cm² l'est par rapport à leur longueur.
+            let ((short, long), (light, heavy)) = regions.spread();
+            lines.push(format!(
+                "  selon la région du flanc : mèches de {:.1} à {:.1} cm ; laine de {:.0} à {:.0} % de la moyenne par cm²",
+                short * growth.staple(),
+                long * growth.staple(),
+                100.0 * light,
+                100.0 * heavy,
+            ));
+        }
     }
     if let Some(udder) = &body.udder {
         let udder = outline(udder);

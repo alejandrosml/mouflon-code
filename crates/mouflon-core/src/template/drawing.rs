@@ -10,7 +10,7 @@
 
 use std::fmt::Write as _;
 
-use super::body::{REFERENCE_DEPTH, clip, inside, split_thigh};
+use super::body::{REFERENCE_DEPTH, bounds, clip, inside, split_thigh};
 use super::inflate;
 use super::locks::{Line, Locks, longness, tipped, within};
 use super::shading::{along_leg, centroid, convex_clip, ellipse, open_curve};
@@ -1881,12 +1881,20 @@ pub fn drawing(stance: &Stance, measures: &Measures, body: &Body, coat: &Coat) -
     // La laine pousse sur tout le corps : les racines d'un morceau de laine
     // sont partout où il y a de la peau sous son matelas.
     let whole_skin = Skin::new(skin_pieces(body));
+    // Sa longueur change sur le flanc, quand on l'a mesuré : chaque mèche a
+    // celle de l'endroit de sa racine (au-delà du flanc, celle de son bord le
+    // plus proche : l'épaule pour l'encolure, la cuisse pour la croupe).
+    let flank = bounds(&body.trunk);
+    let fleece_length = |point: Vec2| {
+        body.regions
+            .map_or(1.0, |regions| regions.length_at(flank, point))
+    };
+    let longest = body.regions.map_or(1.0, |regions| regions.spread().0.1);
     let trunk_strands = match (filled, body.wool.get(3)) {
         (true, Some(wool)) => {
             let ground = Ground {
-                skin: &whole_skin,
-                keep: &|_| true,
                 across: 0.5 * CHEST_WIDTH * measures.chest_depth,
+                ..Ground::round(&whole_skin, &|_| true).growing(&fleece_length, longest)
             };
             strands(&smooth(wool, 8), lock, &ground, 0x6d65_6368)
         }
@@ -2117,7 +2125,7 @@ pub fn drawing(stance: &Stance, measures: &Measures, body: &Body, coat: &Coat) -
                         &strands(
                             wool,
                             lock,
-                            &Ground::round(&whole_skin, &|_| true),
+                            &Ground::round(&whole_skin, &|_| true).growing(&fleece_length, longest),
                             0x6375_6973,
                         ),
                         by,
@@ -2262,7 +2270,7 @@ pub fn drawing(stance: &Stance, measures: &Measures, body: &Body, coat: &Coat) -
             let rows = strands(
                 &region,
                 lock,
-                &Ground::round(&whole_skin, &ahead),
+                &Ground::round(&whole_skin, &ahead).growing(&fleece_length, longest),
                 0x636f_6c6c,
             );
             // Une nappe reprend les mèches de sa voisine de derrière qui
@@ -2427,7 +2435,7 @@ pub fn drawing(stance: &Stance, measures: &Measures, body: &Body, coat: &Coat) -
                 let rows = strands(
                     haunch,
                     lock,
-                    &Ground::round(&whole_skin, &outside),
+                    &Ground::round(&whole_skin, &outside).growing(&fleece_length, longest),
                     0x6372_6f75,
                 );
                 draw_strands(&mut sheet, &rows, Keep::All, strand_inks, &|fill| fill);

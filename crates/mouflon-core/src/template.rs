@@ -46,8 +46,8 @@ mod stance;
 mod strands;
 
 pub use body::{
-    Body, Ear, Fleece, Flesh, HeadWool, Horn, OpenMouth, Skull, Udder, WoolGrowth, cut, inflate,
-    smooth, swing, tube,
+    Body, Ear, Fleece, Flesh, HeadWool, Horn, OpenMouth, Regions, Skull, Udder, WoolGrowth, bounds,
+    cut, inflate, smooth, swing, tube,
 };
 pub use drawing::{Coat, drawing};
 pub use limb::{Digits, Hinge, LongBones};

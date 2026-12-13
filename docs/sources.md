@@ -2782,6 +2782,11 @@ La toison d'après sa biologie :
 - Chapman et Young 1957, « Study of wool production per unit area of skin in Australian Merino sheep », *Australian Journal of Agricultural Research* 8:723-732 : <https://publish.csiro.au/AR/AR9570723> (non lu en entier)
 - Galpin 1947, « A study of wool growth. I. Weight of wool », *Journal of Agricultural Science* 37:275-286 : <https://doi.org/10.1017/S002185960000808X> (non lu en entier)
 
+La toison selon la région du corps :
+
+- Doney et Smith 1961, figure 1 (déjà plus haut) : la longueur des fibres longues et fines, leur diamètre et le poids de laine par centimètre carré en neuf endroits du flanc, sur 23 brebis Blackface écossaises
+- Doney 1959, « Variation in fibre and staple length over the body of the sheep », *Australian Journal of Agricultural Research* 10:299-304 (la mèche du ventre nettement plus courte, chez le Mérinos) : <https://doi.org/10.1071/AR9590299> (non lu en entier)
+
 La laine du Nez noir en mouvement, regardée image par image (non copiée dans le dépôt) :
 
 - Des Nez noirs en laine d'automne, au bord d'une route (ils broutent, marchent, tournent et baissent la tête ; une brebis à laine longue de profil, à 19:45) : <https://www.youtube.com/watch?v=u_AgsglMkBk>
