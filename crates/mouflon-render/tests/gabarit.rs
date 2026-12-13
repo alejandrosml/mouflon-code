@@ -289,6 +289,71 @@ fn its_fringe_sways_from_its_line_and_its_underside_moves_with_the_trunk() {
 }
 
 #[test]
+fn the_fore_leg_of_an_animal_in_long_wool_pushes_the_fringe_it_walks_through() {
+    use mouflon_render::kurbo::Point;
+    let long = FLESH.fleece.map(|fleece| Fleece {
+        back: 0.32,
+        belly: 0.32,
+        breech: 0.32,
+        chest: 0.32,
+        neck: 0.28,
+        ..fleece
+    });
+    let (_, svg) = drawn(&Flesh {
+        fleece: long,
+        ..FLESH
+    });
+    let rig = Rig::parse(svg.as_bytes()).expect("le dessin en laine longue");
+    // Derrière et devant l'antérieur qu'on voit, deux morceaux de la frange,
+    // pendus à sa ligne ; la patte les touche à l'endroit que dit le dessin.
+    let (behind, ahead) = (Part::Fringe3, Part::Fringe4);
+    assert!(rig.has_part(behind) && rig.has_part(ahead) && rig.has_part(Part::Sway2));
+    let level = rig.pivot(Part::Sway2).y;
+    assert!(
+        (rig.pivot(behind).y - level).abs() < 0.02 && (rig.pivot(ahead).y - level).abs() < 0.02
+    );
+    let mark = "<circle id=\"pivot-fringe-4-leg-front-near\" cx=\"";
+    let rest = &svg[svg.find(mark).expect("le repère de la patte") + mark.len()..];
+    let (x, rest) = rest.split_once("\" cy=\"").expect("cy");
+    let (y, _) = rest.split_once('"').expect("la fin de cy");
+    let at = Point::new(x.parse().expect("cx"), y.parse().expect("cy"));
+    assert!(at.y > level + 3.0, "{at:?} {level}");
+    // De combien une partie porte cet endroit vers l'avant du corps (dans le
+    // dessin du gabarit, les mèches sont rangées à côté du corps : le moteur
+    // les y remet).
+    let carried = |posed: &mouflon_render::animate::PoseTransforms, part: Part| {
+        ((posed.part(Part::Body).inverse() * posed.part(part)) * at).x - at.x
+    };
+    // Un pas entier : devant la patte, la frange n'est jamais en arrière
+    // d'elle ; derrière, jamais en avant ; et la patte emporte chacune de
+    // plusieurs centimètres, tour à tour.
+    let (mut forward, mut backward) = (0.0_f64, 0.0_f64);
+    for step in 0..48 {
+        let signals = PoseSignals {
+            walk: 1.0,
+            gait_phase: std::f32::consts::TAU * step as f32 / 48.0,
+            ..Default::default()
+        };
+        let posed = pose(&rig, &signals, 1.0, 0.0);
+        let moved = carried(&posed, Part::LegFrontNear);
+        let hanging = carried(&posed, Part::Sway2);
+        let most = 0.6_f64.tan() * (at.y - level);
+        let (back, front) = (carried(&posed, behind), carried(&posed, ahead));
+        assert!(
+            (front - hanging.max(moved).min(most)).abs() < 1e-6,
+            "{step} {front}"
+        );
+        assert!(
+            (back - hanging.min(moved).max(-most)).abs() < 1e-6,
+            "{step} {back}"
+        );
+        forward = forward.max(front - hanging);
+        backward = backward.max(hanging - back);
+    }
+    assert!(forward > 3.0 && backward > 3.0, "{forward} {backward}");
+}
+
+#[test]
 fn a_ewe_and_a_shorn_animal_are_drawn_too() {
     let ewe = Flesh {
         scrotum: None,

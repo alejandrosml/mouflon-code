@@ -65,6 +65,7 @@ Toutes sont facultatives.
 | `neck-sway-1`, `neck-sway-2`, `neck-sway-3` (dans `neck`) | de petites touffes d'encolure, ou des nappes de longue laine : leur attache suit le cou, leurs fibres pendent quand il broute et balancent avec la toison (voir « Les touffes d'encolure » et « Les nappes ») | un point à la racine de chaque touffe, recouvert par la laine courte ; pour une nappe, sur l'axe de l'encolure, en son milieu (ou sur la ligne du dessus du cou, pour une nappe qui la suit : voir « Une nappe qui suit le dessus du cou ») |
 | `bell` (dans `neck`, à sa place dans le dessin) | une cloche pendue au collier : son anse suit le collier, mais elle pend à la verticale au lieu de tourner avec le cou, se balance avec le mouvement, et se pose sur l'herbe quand le cou descend (voir « Une cloche ») | là où elle pend de sa courroie, au milieu de l'anse |
 | `clapper` (dans `bell`) | le battant de la cloche : pendu dedans, il reste à la verticale quand elle penche ou se balance, et bute contre sa paroi | là où il est pendu, haut dans la cloche |
+| `fringe-1` à `fringe-4` (dans `body`, ou juste avant lui) | les mèches d'une frange qui pendent contre une patte : elles se balancent comme `sway-2`, et la patte les pousse en passant (voir « Une frange que les pattes poussent ») | sur la ligne d'où elles pendent ; et `pivot-fringe-N-<patte>`, l'endroit où la patte les touche |
 | `body-under` (à la racine, avant les parties qu'il passe dessous) | un dessous du corps : ce qui tient au corps mais se dessine sous l'encolure ou sous les mèches (voir « Une frange ») ; il suit le corps, sans rien de plus | aucun : celui du corps convient |
 
 Et un point qui n'est pas une partie : `pivot-muzzle`, ce qui touche l'herbe
@@ -225,6 +226,24 @@ frange (un fourreau, sous le ventre) va dans `body-under`, dessiné avant
 elle. Une copie de la toison posée là (le devant du tronc, plein, derrière
 l'encolure) s'arrête elle aussi à la ligne : sinon on la verrait, immobile,
 quand la frange s'écarte.
+
+**Une frange que les pattes poussent** (`fringe-1` à `fringe-4`). Une
+longue frange pend contre les pattes, et une mèche ne traverse pas une
+patte : celle qui pend devant est emportée vers l'avant quand la patte
+avance, celle qui pend derrière est emportée vers l'arrière quand elle
+recule ; la patte repartie de l'autre côté, la mèche pend de nouveau comme
+le reste de la frange. Mets donc à part les mèches qui pendent tout près
+d'une patte, d'un côté ou de l'autre : un morceau par côté, avec son pivot
+sur la ligne de la frange, et un second repère,
+`pivot-fringe-N-<patte>` (par exemple `pivot-fringe-4-leg-front-near`), posé
+sur la patte au repos, à la hauteur du bas de ces mèches : l'endroit où elle
+les touche. Le moteur lit de quel côté de ce repère le morceau est dessiné
+(devant ou derrière la patte), regarde à chaque image où la patte a porté
+cet endroit, et penche le morceau de ce qu'il faut pour que son bas ne
+reste pas en deçà. Sans le second repère, le morceau se balance
+simplement comme `sway-2`. Laisse le fond de la frange dans `sway-2` : quand
+les mèches s'écartent autour de la patte, c'est lui qu'on voit entre
+elles, et non un trou. Couché, les pattes repliées ne poussent plus rien.
 
 **Les touffes d'encolure** (`neck-sway-1`, `neck-sway-2`,
 `neck-sway-3`) ont une attache ponctuelle, étroite et cachée sous la laine

@@ -88,10 +88,19 @@ pub enum Part {
     /// l'encolure, sous les mèches qui pendent). Il suit le corps, sans rien
     /// de plus.
     BodyUnder,
+    /// Les morceaux d'une frange près des pattes (facultatifs), dans le
+    /// corps : chacun pend de sa ligne et se balance comme une mèche, et la
+    /// patte qui le touche le pousse (voir `pivot-fringe-N-<patte>`) : en
+    /// avançant, celui qui pend devant elle ; en reculant, celui qui pend
+    /// derrière.
+    Fringe1,
+    Fringe2,
+    Fringe3,
+    Fringe4,
 }
 
 impl Part {
-    pub const ALL: [Self; 29] = [
+    pub const ALL: [Self; 33] = [
         Self::Body,
         Self::Head,
         Self::EarNear,
@@ -121,6 +130,10 @@ impl Part {
         Self::Bell,
         Self::Clapper,
         Self::BodyUnder,
+        Self::Fringe1,
+        Self::Fringe2,
+        Self::Fringe3,
+        Self::Fringe4,
     ];
 
     /// Les quatre pattes, puis leurs bas, dans le même ordre.
@@ -132,6 +145,7 @@ impl Part {
     ];
     pub const SWAYS: [Self; 3] = [Self::Sway1, Self::Sway2, Self::Sway3];
     pub const NECK_SWAYS: [Self; 3] = [Self::NeckSway1, Self::NeckSway2, Self::NeckSway3];
+    pub const FRINGES: [Self; 4] = [Self::Fringe1, Self::Fringe2, Self::Fringe3, Self::Fringe4];
 
     #[must_use]
     pub fn name(self) -> &'static str {
@@ -165,6 +179,10 @@ impl Part {
             Self::Bell => "bell",
             Self::Clapper => "clapper",
             Self::BodyUnder => "body-under",
+            Self::Fringe1 => "fringe-1",
+            Self::Fringe2 => "fringe-2",
+            Self::Fringe3 => "fringe-3",
+            Self::Fringe4 => "fringe-4",
         }
     }
 
@@ -206,6 +224,10 @@ impl Part {
                 | Self::NeckSway3
                 | Self::Bell
                 | Self::Clapper
+                | Self::Fringe1
+                | Self::Fringe2
+                | Self::Fringe3
+                | Self::Fringe4
         )
     }
 
@@ -235,8 +257,8 @@ impl Part {
     /// La partie qui la contient d'après le contrat (et que le moteur
     /// suppose) : la tête dans l'encolure s'il y en a une, les yeux, les
     /// oreilles, la mâchoire et la lèvre dans la tête, chaque bas de patte
-    /// dans sa patte, les mèches et le dessous du corps dans le corps, la
-    /// cloche dans l'encolure (dans le corps s'il n'y en a pas)… Le reste
+    /// dans sa patte, les mèches, les morceaux de la frange et le dessous du
+    /// corps dans le corps, la cloche dans l'encolure (dans le corps s'il n'y en a pas)… Le reste
     /// est à la racine.
     #[must_use]
     pub fn contract_parent(self, has_neck: bool) -> Option<Self> {
@@ -250,7 +272,14 @@ impl Part {
             Self::LegFrontFarLower => Self::LegFrontFar,
             Self::LegBackNearLower => Self::LegBackNear,
             Self::LegBackFarLower => Self::LegBackFar,
-            Self::Sway1 | Self::Sway2 | Self::Sway3 | Self::BodyUnder => Self::Body,
+            Self::Sway1
+            | Self::Sway2
+            | Self::Sway3
+            | Self::BodyUnder
+            | Self::Fringe1
+            | Self::Fringe2
+            | Self::Fringe3
+            | Self::Fringe4 => Self::Body,
             Self::NeckSway1 | Self::NeckSway2 | Self::NeckSway3 | Self::Bell => {
                 if has_neck {
                     Self::Neck
@@ -330,6 +359,9 @@ pub struct Rig {
     /// tronc le long de cette ligne au lieu de tourner d'une pièce : la
     /// toison ne s'ouvre pas à l'épaule quand la tête descend.
     pub(crate) neck_seam: Option<[Point; 2]>,
+    /// La patte qui pousse chaque morceau de frange, si elle est donnée
+    /// (`pivot-fringe-N-<patte>`, par exemple `pivot-fringe-2-leg-back-near`).
+    pub(crate) pushers: [Option<Pusher>; 4],
     /// Silhouette du corps, pour l'éclairage dynamique.
     pub body_silhouette: Option<(BezPath, Affine)>,
     /// Pour la lumière du dessin vectoriel : au dernier élément de chaque
@@ -338,6 +370,20 @@ pub struct Rig {
     /// cuit.
     pub(crate) fleece_runs: Vec<Option<BezPath>>,
     pub items: Vec<Item>,
+}
+
+/// Ce qui pousse un morceau de frange : la patte, l'endroit où elle le touche
+/// quand l'animal est debout au repos (le bas du morceau, contre la patte),
+/// et de quel côté d'elle il pend. Une mèche ne traverse pas une patte : dès
+/// que la patte emporte cet endroit plus loin que la mèche ne pend d'elle-
+/// même, la mèche la suit ; quand la patte repart de l'autre côté, la mèche
+/// reste où elle pend.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Pusher {
+    pub leg: Part,
+    pub at: Point,
+    /// Il pend devant la patte (vers la tête) : elle le pousse en avançant.
+    pub ahead: bool,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -411,6 +457,14 @@ impl Rig {
                 .get(&format!("{}-end", part.name()))
                 .copied()
         });
+        let pushing = Part::FRINGES.map(|part| {
+            Part::LEGS.into_iter().find_map(|leg| {
+                builder
+                    .named_pivots
+                    .get(&format!("{}-{}", part.name(), leg.name()))
+                    .map(|&at| (leg, at))
+            })
+        });
         let neck_seam = match (
             builder.named_pivots.get("neck-withers"),
             builder.named_pivots.get("neck-brisket"),
@@ -441,6 +495,7 @@ impl Rig {
             sheet_tops,
             sheet_ends,
             neck_seam,
+            pushers: [None; 4],
             body_silhouette: builder.body_silhouette,
             fleece_runs: fleece_runs(&builder.items),
             items: builder.items,
@@ -461,6 +516,7 @@ impl Rig {
                 .into_iter()
                 .chain(Part::NECK_SWAYS)
                 .chain([Part::BodyUnder])
+                .chain(Part::FRINGES)
             {
                 if let Some(r) = rig.part_bounds[part.index()] {
                     extent = extent.union(r);
@@ -483,6 +539,17 @@ impl Rig {
             }
         }
         rig.body_extent = extent;
+        // Un morceau de frange pend devant sa patte ou derrière elle : du
+        // côté où est son dessin.
+        rig.pushers = std::array::from_fn(|k| {
+            let (leg, at) = pushing[k]?;
+            let drawn = rig.own_bounds[Part::FRINGES[k].index()]?;
+            rig.has_part(leg).then_some(Pusher {
+                leg,
+                at,
+                ahead: drawn.center().x > at.x,
+            })
+        });
         let neck = rig.has_part(Part::Neck);
         rig.unusual = Part::ALL
             .into_iter()
@@ -554,13 +621,17 @@ impl Rig {
             | Part::NeckSway2
             | Part::NeckSway3
             | Part::Bell
-            | Part::Clapper => Point::new(b.center().x, b.min_y()),
+            | Part::Clapper
+            | Part::Fringe1
+            | Part::Fringe2
+            | Part::Fringe3
+            | Part::Fringe4 => Point::new(b.center().x, b.min_y()),
             _ => b.center(),
         }
     }
 
     /// L'étendue de la toison : la boîte du corps, de son dessous
-    /// (`body-under`), de ses mèches (`sway-*`) et de l'encolure (sans la
+    /// (`body-under`), de ses mèches (`sway-*`, `fringe-*`) et de l'encolure (sans la
     /// tête qu'elle porte ; avec la largeur de la
     /// cloche, pas sa hauteur). Le moteur s'en sert
     /// pour coucher l'animal (jusqu'où descend le corps) et l'incliner :

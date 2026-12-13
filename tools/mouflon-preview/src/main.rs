@@ -78,6 +78,13 @@
 //! trente images par seconde (`toison-film/0000.png`…), l'animal toujours au
 //! milieu de l'image.
 //!
+//! `frange` : la frange et les pattes d'un mouton simulé qui part au pas,
+//! passe au trot puis au galop, trente images par seconde
+//! (`frange/0000.png`… ; `frange 2.5 3.4` : de telle seconde à telle autre,
+//! le pas jusqu'à 4 s, le trot jusqu'à 6, le galop jusqu'à 8) ; la sortie dit
+//! de combien chaque morceau de frange est porté vers l'avant, image par
+//! image.
+//!
 //! `couche` : le coucher de près, tourné à droite puis à gauche (il se
 //! couche, couché, endormi, la tête au sol), une ligne sur le sol.
 //!
@@ -243,6 +250,19 @@ fn main() -> Result<(), Error> {
         std::fs::create_dir_all(&frames)?;
         let count = render_fleece_film(&one, &art, &frames)?;
         println!("{count} images de la toison dans {}", frames.display());
+    }
+    if mode == "frange" {
+        let frames = out_dir.join("frange");
+        std::fs::create_dir_all(&frames)?;
+        let second = |index: usize, default: f32| {
+            args.get(index)
+                .and_then(|arg| arg.parse::<f32>().ok())
+                .filter(|second| second.is_finite())
+                .unwrap_or(default)
+                .clamp(0.0, 9.0)
+        };
+        let count = render_fringe_film(&one, &art, &frames, (second(4, 0.8), second(5, 8.3)))?;
+        println!("{count} images de la frange dans {}", frames.display());
     }
     if mode == "cloche" {
         let path = out_dir.join("cloche.png");
@@ -4791,6 +4811,72 @@ fn render_fleece_film(
     let shots: Vec<f32> = (0..=210).map(|i| 1.6 + i as f32 / 30.0).collect();
     let cases = simulate(def, &script, 5.8, &shots);
     let count = cases.len();
+    for (i, case) in cases.into_iter().enumerate() {
+        draw_cases(art, &dir.join(format!("{i:04}.png")), vec![case], 1)?;
+    }
+    Ok(count)
+}
+
+/// La frange et les pattes : un mouton simulé qui part au pas, passe au
+/// trot, puis au galop, à trente images par seconde (`frange/0000.png`…),
+/// toujours au milieu de l'image. La sortie dit, image par image, l'allure et
+/// de combien le bas de chaque morceau de frange est porté vers l'avant, en
+/// centièmes de la hauteur de l'animal.
+fn render_fringe_film(
+    def: &Arc<mouflon_core::PetDef>,
+    art: &PetArt,
+    dir: &Path,
+    (from, to): (f32, f32),
+) -> Result<usize, Error> {
+    let script = [(1.0, "stand"), (4.0, "walk"), (6.0, "trot"), (8.0, "run")];
+    let frames = ((to - from).max(0.0) * 30.0).round() as usize;
+    let shots: Vec<f32> = (0..=frames).map(|i| from + i as f32 / 30.0).collect();
+    let cases = simulate(def, &script, f32::MAX, &shots);
+    let count = cases.len();
+    if let Look::Rig(rig) = &art.look {
+        let u = rig.bounds.height().max(1.0) / 100.0;
+        let pieces: Vec<(Part, Point, f64)> = Part::FRINGES
+            .into_iter()
+            .chain([Part::Sway2])
+            .filter(|&part| rig.has_part(part))
+            .map(|part| {
+                let own = rig.own_bounds(part).unwrap_or(rig.bounds);
+                (part, rig.pivot(part), own.max_y())
+            })
+            .collect();
+        println!(
+            "image  pas  trot galop  {}",
+            pieces
+                .iter()
+                .map(|(part, _, _)| format!("{:>9}", part.name()))
+                .collect::<Vec<_>>()
+                .join(" ")
+        );
+        for (i, (pose, facing, _, _)) in cases.iter().enumerate() {
+            let posed = mouflon_render::animate::pose(rig, pose, *facing, 0.0);
+            // Dans le repère du corps, où que le dessin range ses mèches.
+            let body = posed.part(Part::Body).inverse();
+            let moved: Vec<String> = pieces
+                .iter()
+                .map(|&(part, pivot, low)| {
+                    let bottom = Point::new(pivot.x, low);
+                    let carried = if rig.parent(part).is_some() {
+                        posed.part(part)
+                    } else {
+                        body * posed.part(part)
+                    };
+                    format!("{:9.2}", ((carried * bottom).x - bottom.x) / u)
+                })
+                .collect();
+            println!(
+                "{i:5} {:4.2} {:5.2} {:5.2}  {}",
+                pose.walk,
+                pose.trot,
+                pose.run,
+                moved.join(" ")
+            );
+        }
+    }
     for (i, case) in cases.into_iter().enumerate() {
         draw_cases(art, &dir.join(format!("{i:04}.png")), vec![case], 1)?;
     }

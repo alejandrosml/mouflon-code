@@ -855,6 +855,128 @@ const FRINGE_LEAST: f32 = 1.0;
 /// ne passe entre eux.
 const FRINGE_OVERLAP: f32 = 0.5;
 
+/// Près d'une patte, les mèches de la frange qu'elle pousse : celles dont le
+/// bout pend à moins de cette part de la hauteur dont la frange pend là
+/// (à l'œil : ce qu'une patte parcourt à cette hauteur en un pas, et un peu
+/// plus, les mèches serrées se poussant l'une l'autre).
+const FRINGE_REACH: f32 = 0.5;
+
+/// Les morceaux de la frange d'une laine longue près des pattes qu'on voit,
+/// de l'arrière vers l'avant : derrière puis devant le postérieur, derrière
+/// puis devant l'antérieur ; et le repère de l'endroit où la patte touche
+/// chacun.
+const FRINGES: [[(&str, &str); 2]; 2] = [
+    [
+        ("fringe-1", "fringe-1-leg-back-near"),
+        ("fringe-2", "fringe-2-leg-back-near"),
+    ],
+    [
+        ("fringe-3", "fringe-3-leg-front-near"),
+        ("fringe-4", "fringe-4-leg-front-near"),
+    ],
+];
+
+/// Un morceau de la frange près d'une patte : ses mèches, rangée par rangée,
+/// et l'endroit où la patte les touche, au bas de ce qui pend là.
+struct FringePiece {
+    name: &'static str,
+    marker: &'static str,
+    rows: Vec<Vec<Strand>>,
+    at: Vec2,
+}
+
+/// Le bout d'une mèche : le point le plus bas de son contour.
+fn tip_of(strand: &Strand) -> Option<Vec2> {
+    let lowest = |points: &[Vec2]| points.iter().copied().max_by(|a, b| a.y.total_cmp(&b.y));
+    lowest(&strand.outline).or_else(|| lowest(&strand.base))
+}
+
+/// La frange d'une laine longue, partagée entre ce qui pend librement et ses
+/// morceaux près des pattes qu'on voit (`legs` : le postérieur puis
+/// l'antérieur, du haut de la partie qui tourne à son articulation du bas).
+/// Une patte pousse les mèches qui pendent contre elle : celles dont le bout,
+/// sous la ligne `level`, est à moins de [`FRINGE_REACH`] de sa ligne ; devant
+/// elle, un morceau, derrière elle, un autre. Entre deux pattes, une mèche
+/// est à la plus proche. Rien si la frange ne pend pas assez (`least`) près
+/// d'une patte.
+fn fringe_pieces(
+    rows: &[Vec<Strand>],
+    level: f32,
+    (near, least): (f32, f32),
+    legs: [(Vec2, Vec2); 2],
+) -> (Vec<Vec<Strand>>, Vec<FringePiece>) {
+    // Où passe la ligne d'une patte à cette hauteur.
+    let line = |(top, joint): (Vec2, Vec2), y: f32| {
+        let span = joint.y - top.y;
+        let along = if span > 1e-6 {
+            ((y - top.y) / span).clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        top.lerp(joint, along)
+    };
+    let tips: Vec<Vec<Option<Vec2>>> = rows
+        .iter()
+        .map(|row| {
+            row.iter()
+                .map(|strand| tip_of(strand).filter(|tip| tip.y > level))
+                .collect()
+        })
+        .collect();
+    // Ce qui pend près de chaque patte : jusqu'où, et l'endroit qu'elle
+    // touche (pas plus bas que son articulation).
+    let touched = legs.map(|leg| {
+        let start = line(leg, level).x;
+        let bottom = tips
+            .iter()
+            .flatten()
+            .flatten()
+            .filter(|tip| (tip.x - start).abs() <= near)
+            .map(|tip| tip.y)
+            .fold(f32::MIN, f32::max);
+        let at = line(leg, bottom.min(leg.1.y));
+        (at.y - level >= least).then_some(at)
+    });
+    // À quelle patte, et de quel côté d'elle, est une mèche (son écart à la
+    // ligne de la patte, à la hauteur de son bout).
+    let place = |tip: Vec2| {
+        (0..2)
+            .filter_map(|index| {
+                let at = touched[index]?;
+                let gap = tip.x - line(legs[index], tip.y.min(at.y)).x;
+                (gap.abs() <= FRINGE_REACH * (at.y - level)).then_some((index, gap))
+            })
+            .min_by(|a, b| a.1.abs().total_cmp(&b.1.abs()))
+            .map(|(index, gap)| (index, usize::from(gap >= 0.0)))
+    };
+    let mut free: Vec<Vec<Strand>> = vec![Vec::new(); rows.len()];
+    let mut pushed: [[Vec<Vec<Strand>>; 2]; 2] =
+        std::array::from_fn(|_| std::array::from_fn(|_| vec![Vec::new(); rows.len()]));
+    for (index, row) in rows.iter().enumerate() {
+        for (strand, tip) in row.iter().zip(&tips[index]) {
+            match tip.and_then(place) {
+                Some((leg, side)) => pushed[leg][side][index].push(strand.clone()),
+                None => free[index].push(strand.clone()),
+            }
+        }
+    }
+    let mut pieces = Vec::new();
+    for (leg, sides) in pushed.into_iter().enumerate() {
+        for (side, rows) in sides.into_iter().enumerate() {
+            if let (Some(at), true) = (touched[leg], rows.iter().any(|row| !row.is_empty())) {
+                let (name, marker) = FRINGES[leg][side];
+                pieces.push(FringePiece {
+                    name,
+                    marker,
+                    rows,
+                    at,
+                });
+            }
+        }
+    }
+    (free, pieces)
+}
+
 /// Ce qu'un morceau garde des mèches pleines : tout, ce qui est au-dessus
 /// d'une hauteur (le tronc, sur la frange), ou ce qui est dessous (la
 /// frange).
@@ -2202,6 +2324,15 @@ pub fn drawing(stance: &Stance, measures: &Measures, body: &Body, coat: &Coat) -
             Vec2::new(0.0, level - FRINGE_OVERLAP * unit),
             Vec2::new(0.0, -1.0),
         );
+        // Une laine longue : près des pattes qu'on voit, ses mèches sont des
+        // morceaux à part (`fringe-N`), que la patte pousse en passant ; le
+        // fond de la frange et le reste de ses mèches pendent librement.
+        let (free, pieces) = fringe_pieces(
+            &trunk_strands,
+            level,
+            (lock.length, FRINGE_LEAST * unit),
+            [(hind.stifle, hind.hock), (fore.elbow, fore.carpus)],
+        );
         sheet.open("sway-2");
         sheet.shape(&hanging, none, Paint::Wool);
         if trunk_strands.is_empty() {
@@ -2218,7 +2349,7 @@ pub fn drawing(stance: &Stance, measures: &Measures, body: &Body, coat: &Coat) -
             );
             draw_strands(
                 &mut sheet,
-                &trunk_strands,
+                &free,
                 Keep::Below(level),
                 strand_inks,
                 &|fill| fill,
@@ -2231,6 +2362,19 @@ pub fn drawing(stance: &Stance, measures: &Measures, body: &Body, coat: &Coat) -
                 (left.min(point.x), right.max(point.x))
             });
         sheet.pivot("sway-2", Vec2::new(0.5 * (left + right), level));
+        for piece in pieces {
+            sheet.open(piece.name);
+            draw_strands(
+                &mut sheet,
+                &piece.rows,
+                Keep::Below(level),
+                strand_inks,
+                &|fill| fill,
+            );
+            sheet.close();
+            sheet.pivot(piece.name, Vec2::new(piece.at.x, level));
+            sheet.pivot(piece.marker, piece.at);
+        }
     }
     sheet.open("neck");
     // Sous une laine longue, la peau de l'encolure ne se voit jamais ; elle
@@ -3575,5 +3719,119 @@ mod tests {
         assert_eq!(runs, vec![vec![point(0.5, 1.0), point(0.5, 4.0)]]);
         assert!(covers(&flat, point(1.02, 2.0), 0.05));
         assert!(!covers(&flat, point(1.2, 2.0), 0.05));
+    }
+
+    /// Une mèche droite qui pend d'ici jusqu'à cette hauteur.
+    fn hanging_lock(x: f32, from: f32, to: f32) -> Strand {
+        Strand {
+            outline: vec![
+                Vec2::new(x - 0.5, from),
+                Vec2::new(x + 0.5, from),
+                Vec2::new(x, to),
+            ],
+            edges: [Vec::new(), Vec::new()],
+            crest: Vec::new(),
+            turns: Vec::new(),
+            clump: 0.0,
+            base: Vec::new(),
+            base_edges: [Vec::new(), Vec::new()],
+            base_turns: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn a_leg_takes_the_locks_of_the_fringe_that_hang_within_its_reach() {
+        // La ligne de la frange à 10 ; une patte de devant droite à 50, de 8
+        // à 30 ; une patte de derrière loin de toute mèche. Les mèches
+        // pendent jusqu'à 22 : douze sous la ligne, la patte en prend à six
+        // de chaque côté.
+        let level = 10.0;
+        let fore = (Vec2::new(50.0, 8.0), Vec2::new(50.0, 30.0));
+        let hind = (Vec2::new(0.0, 8.0), Vec2::new(-8.0, 30.0));
+        let at = [40.0, 46.0, 49.0, 51.0, 54.0, 60.0];
+        let mut rows = vec![
+            at.iter()
+                .map(|&x| hanging_lock(x, 4.0, 22.0))
+                .collect::<Vec<_>>(),
+            // Une mèche qui ne descend pas sous la ligne reste au tronc.
+            vec![hanging_lock(50.5, 2.0, 9.0)],
+        ];
+        let tips = |rows: &[Vec<Strand>]| -> Vec<f32> {
+            rows.iter()
+                .flatten()
+                .map(|strand| tip_of(strand).unwrap().x)
+                .collect()
+        };
+        let (free, pieces) = fringe_pieces(&rows, level, (12.0, 1.0), [hind, fore]);
+        assert_eq!(tips(&free), [40.0, 60.0, 50.5]);
+        assert_eq!(pieces.len(), 2);
+        let (behind, ahead) = (&pieces[0], &pieces[1]);
+        assert_eq!((behind.name, behind.marker), FRINGES[1][0]);
+        assert_eq!((ahead.name, ahead.marker), FRINGES[1][1]);
+        assert_eq!(tips(&behind.rows), [46.0, 49.0]);
+        assert_eq!(tips(&ahead.rows), [51.0, 54.0]);
+        // Chaque morceau garde ses rangées, et la patte le touche au bas de
+        // ce qui pend là.
+        assert_eq!(behind.rows.len(), rows.len());
+        assert_eq!(
+            (behind.at, ahead.at),
+            (Vec2::new(50.0, 22.0), Vec2::new(50.0, 22.0))
+        );
+        // Une frange qui descend plus bas que l'articulation de la patte :
+        // elle la touche à l'articulation.
+        rows[0] = at.iter().map(|&x| hanging_lock(x, 4.0, 36.0)).collect();
+        let (_, pieces) = fringe_pieces(&rows, level, (12.0, 1.0), [hind, fore]);
+        assert_eq!(pieces[0].at, Vec2::new(50.0, 30.0));
+        // Une frange trop courte près de la patte : pas de morceau.
+        rows[0] = at.iter().map(|&x| hanging_lock(x, 4.0, 10.5)).collect();
+        let (free, pieces) = fringe_pieces(&rows, level, (12.0, 1.0), [hind, fore]);
+        assert!(pieces.is_empty());
+        assert_eq!(free.iter().flatten().count(), 7);
+    }
+
+    #[test]
+    fn a_long_fringe_parts_into_pieces_around_the_fore_leg_and_a_short_one_does_not() {
+        let fleece = FLESH.fleece.map(|fleece| Fleece {
+            back: 0.32,
+            belly: 0.32,
+            breech: 0.32,
+            chest: 0.32,
+            neck: 0.28,
+            ..fleece
+        });
+        let (_, _, long) = drawn(&Flesh { fleece, ..FLESH });
+        let level = pivot(&long, "sway-2").y;
+        // Derrière et devant l'antérieur qu'on voit : chacun pend de la
+        // ligne de la frange, et la patte le touche entre le coude et le
+        // genou, sur sa ligne, sous la frange.
+        let (elbow, carpus) = (
+            pivot(&long, "leg-front-near"),
+            pivot(&long, "leg-front-near-lower"),
+        );
+        for [name, marker] in [
+            ["fringe-3", "fringe-3-leg-front-near"],
+            ["fringe-4", "fringe-4-leg-front-near"],
+        ] {
+            assert!(long.contains(&format!("<g id=\"{name}\"")), "{name}");
+            assert!((pivot(&long, name).y - level).abs() < 0.02);
+            let at = pivot(&long, marker);
+            assert!(at.y > level + 3.0 && at.y <= carpus.y + 0.02, "{at:?}");
+            let along = (at.y - elbow.y) / (carpus.y - elbow.y);
+            assert!((at.x - elbow.lerp(carpus, along).x).abs() < 0.02, "{at:?}");
+        }
+        // Chaque morceau a ses mèches, et la frange libre garde les siennes.
+        let locks = |layer: &str| {
+            layer_text(&long, layer)
+                .matches("fill=\"url(#laine)\"")
+                .count()
+        };
+        let (free, behind, ahead) = (locks("sway-2"), locks("fringe-3"), locks("fringe-4"));
+        assert!(
+            behind >= 3 && ahead >= 3 && free > 30,
+            "{free} {behind} {ahead}"
+        );
+        // Une laine courte reste d'un bloc.
+        let (_, _, short) = drawn(&FLESH);
+        assert!(!short.contains("id=\"fringe-"));
     }
 }

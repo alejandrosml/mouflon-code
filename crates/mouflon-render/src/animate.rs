@@ -802,6 +802,25 @@ pub fn pose(rig: &Rig, s: &PoseSignals, facing: f32, stride: f64) -> PoseTransfo
             parts[part.index()] = sway_shear(rig.pivot(part), sway(s, &act, facing, k));
         }
     }
+    // Les morceaux de la frange près des pattes : chacun se balance comme
+    // la frange (`sway-2`), et la patte qui le touche le pousse. Couché, les
+    // pattes repliées sous lui ne poussent plus rien : la frange repose.
+    for (k, part) in Part::FRINGES.into_iter().enumerate() {
+        if rig.has_part(part) {
+            let pivot = rig.pivot(part);
+            let free = sway(s, &act, facing, 1);
+            let angle = rig.pushers[k].map_or(free, |pusher| {
+                let leg = body_t.inverse() * parts[pusher.leg.index()];
+                let folded = match pusher.leg {
+                    Part::LegFrontNear | Part::LegFrontFar => front_down,
+                    _ => back_down,
+                };
+                let moved = ((leg * pusher.at).x - pusher.at.x) * (1.0 - folded);
+                pushed(free, pusher.at.y - pivot.y, moved, pusher.ahead)
+            });
+            parts[part.index()] = sway_shear(pivot, angle);
+        }
+    }
 
     // Les touffes d'encolure (une mèche de la gorge, ou toute une nappe de
     // longue laine : la bavette, les cordes) : leur attache suit le cou,
@@ -1191,6 +1210,29 @@ pub(crate) const LIP_CURL: f64 = 0.95;
 pub(crate) fn sway_shear(pivot: Point, angle: f64) -> Affine {
     let k = -angle.clamp(-0.6, 0.6).tan();
     about(pivot, Affine::new([1.0, 0.0, k, 1.0, 0.0, 0.0]))
+}
+
+/// L'angle d'un morceau de frange que touche une patte, au lieu de `free`,
+/// celui qu'il prendrait seul. `depth` : de combien l'endroit où elle le
+/// touche est sous la ligne d'où il pend ; `moved` : de combien la patte a
+/// emporté cet endroit vers l'avant du corps (négatif : vers l'arrière)
+/// depuis le repos. Une mèche ne traverse pas la patte : devant elle
+/// (`ahead`), son bas est au moins aussi loin en avant ; derrière elle, au
+/// moins aussi loin en arrière. Le contact ne tire pas : la patte repartie,
+/// la mèche pend comme elle pendrait seule.
+pub(crate) fn pushed(free: f64, depth: f64, moved: f64, ahead: bool) -> f64 {
+    if depth <= 1e-6 {
+        return free;
+    }
+    // Où pend son bas de lui-même, vers l'avant (un angle positif le porte
+    // vers l'arrière).
+    let hanging = -free.clamp(-0.6, 0.6).tan() * depth;
+    let bottom = if ahead {
+        hanging.max(moved)
+    } else {
+        hanging.min(moved)
+    };
+    -(bottom / depth).atan()
 }
 
 /// L'angle de la `k`-ième mèche de la toison (0 : les premières, 2 : celles
@@ -1951,5 +1993,113 @@ mod tests {
         let p = pose(&rig, &signals, 1.0, 0.0);
         let top = p.root * Point::new(50.0, 33.0);
         assert!(top.y > 33.0, "le haut du corps doit descendre");
+    }
+
+    #[test]
+    fn a_leg_pushes_the_fringe_that_hangs_against_it_and_never_pulls_it() {
+        // Une patte de devant, la frange libre (`sway-2`) et deux morceaux
+        // près de la patte : l'un pend derrière elle, l'autre devant ; elle
+        // les touche à douze unités sous la ligne d'où ils pendent.
+        let svg = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 100">
+            <g id="leg-front-near"><rect x="66" y="60" width="8" height="36" fill="#333"/></g>
+            <g id="body"><ellipse cx="50" cy="52" rx="38" ry="20" fill="#999"/>
+                <g id="sway-2"><rect x="30" y="70" width="20" height="12" fill="#ccc"/></g>
+                <g id="fringe-1"><rect x="58" y="70" width="11" height="12" fill="#ccc"/></g>
+                <g id="fringe-2"><rect x="71" y="70" width="11" height="12" fill="#ccc"/></g>
+            </g>
+            <circle id="pivot-ground" cx="50" cy="96" r="1"/>
+            <circle id="pivot-leg-front-near" cx="70" cy="62" r="1"/>
+            <circle id="pivot-sway-2" cx="40" cy="70" r="1"/>
+            <circle id="pivot-fringe-1" cx="63" cy="70" r="1"/>
+            <circle id="pivot-fringe-1-leg-front-near" cx="70" cy="82" r="1"/>
+            <circle id="pivot-fringe-2" cx="76" cy="70" r="1"/>
+            <circle id="pivot-fringe-2-leg-front-near" cx="70" cy="82" r="1"/>
+        </svg>"##;
+        let rig = Rig::parse(svg.as_bytes()).unwrap();
+        let at = Point::new(70.0, 82.0);
+        let pusher = |ahead| {
+            Some(crate::rig::Pusher {
+                leg: Part::LegFrontNear,
+                at,
+                ahead,
+            })
+        };
+        assert_eq!(rig.pushers, [pusher(false), pusher(true), None, None]);
+        // De combien une partie porte vers l'avant un point à la hauteur où
+        // la patte touche la frange.
+        let carried = |posed: &PoseTransforms, part: Part, x: f64| {
+            let point = Point::new(x, at.y);
+            (posed.part(part) * point).x - point.x
+        };
+        let (mut pushed_ahead, mut pushed_back, mut free_ahead, mut free_back) = (0, 0, 0, 0);
+        for step in 0..48 {
+            let signals = PoseSignals {
+                walk: 1.0,
+                gait_phase: std::f32::consts::TAU * step as f32 / 48.0,
+                fleece: 0.05,
+                ..PoseSignals::default()
+            };
+            let posed = pose(&rig, &signals, 1.0, 0.0);
+            let leg = posed.part(Part::Body).inverse() * posed.part(Part::LegFrontNear);
+            let moved = (leg * at).x - at.x;
+            let hanging = carried(&posed, Part::Sway2, 40.0);
+            assert!(hanging < -0.1, "la frange libre traîne : {hanging}");
+            let (behind, ahead) = (
+                carried(&posed, Part::Fringe1, 63.0),
+                carried(&posed, Part::Fringe2, 76.0),
+            );
+            // Devant la patte : jamais en arrière d'elle, ni de là où il
+            // pendrait seul ; derrière : jamais en avant. (Une mèche ne
+            // penche pas de plus de 0,6 radian : au-delà, la patte passe.)
+            let most = 0.6_f64.tan() * 12.0;
+            let (front, back) = (hanging.max(moved).min(most), hanging.min(moved).max(-most));
+            assert!((ahead - front).abs() < 1e-9, "{step} {ahead} {front}");
+            assert!((behind - back).abs() < 1e-9, "{step} {behind} {back}");
+            if moved > hanging + 1.0 {
+                pushed_ahead += 1;
+            } else if moved < hanging - 1.0 {
+                pushed_back += 1;
+            }
+            free_ahead += usize::from((ahead - hanging).abs() < 1e-9);
+            free_back += usize::from((behind - hanging).abs() < 1e-9);
+        }
+        // À chaque pas, la patte emporte l'un puis l'autre, et les laisse
+        // pendre le reste du temps.
+        assert!(
+            pushed_ahead > 6 && pushed_back > 6,
+            "{pushed_ahead} {pushed_back}"
+        );
+        assert!(free_ahead > 6 && free_back > 6, "{free_ahead} {free_back}");
+        // Couché, les pattes repliées sous lui ne poussent plus rien.
+        let lying = PoseSignals {
+            sit: 1.0,
+            ..PoseSignals::default()
+        };
+        let posed = pose(&rig, &lying, 1.0, 0.0);
+        for (part, x) in [(Part::Fringe1, 63.0), (Part::Fringe2, 76.0)] {
+            assert!(carried(&posed, part, x).abs() < 1e-9);
+        }
+    }
+
+    #[test]
+    fn a_pushed_lock_leans_as_far_as_the_leg_carries_its_bottom() {
+        // Seule, elle pend à 0,1 radian vers l'arrière : son bas, douze
+        // unités plus bas, est à 1,2 unité en arrière.
+        let alone = pushed(0.1, 12.0, 0.0, false);
+        assert!((alone - 0.1).abs() < 1e-9, "derrière une patte au repos");
+        // Devant la patte au repos, la patte la retient à l'aplomb.
+        assert!(pushed(0.1, 12.0, 0.0, true).abs() < 1e-9);
+        // La patte avance de trois unités : la mèche de devant suit, celle
+        // de derrière pend toujours.
+        let ahead = pushed(0.1, 12.0, 3.0, true);
+        assert!((ahead.tan() * 12.0 + 3.0).abs() < 1e-9, "{ahead}");
+        assert!((pushed(0.1, 12.0, 3.0, false) - 0.1).abs() < 1e-9);
+        // Elle recule de trois : celle de derrière suit, celle de devant
+        // pend comme seule.
+        let behind = pushed(0.1, 12.0, -3.0, false);
+        assert!((behind.tan() * 12.0 - 3.0).abs() < 1e-9, "{behind}");
+        assert!((pushed(0.1, 12.0, -3.0, true) - 0.1).abs() < 1e-9);
+        // Sans hauteur sous sa ligne, rien ne la pousse.
+        assert!((pushed(0.1, 0.0, 5.0, true) - 0.1).abs() < 1e-12);
     }
 }
