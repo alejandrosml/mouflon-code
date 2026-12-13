@@ -2786,6 +2786,7 @@ La toison selon la région du corps :
 
 - Doney et Smith 1961, figure 1 (déjà plus haut) : la longueur des fibres longues et fines, leur diamètre et le poids de laine par centimètre carré en neuf endroits du flanc, sur 23 brebis Blackface écossaises
 - Doney 1959, « Variation in fibre and staple length over the body of the sheep », *Australian Journal of Agricultural Research* 10:299-304 (la mèche du ventre nettement plus courte, chez le Mérinos) : <https://doi.org/10.1071/AR9590299> (non lu en entier)
+- Gogaev et Demurova 2021, « Topographic features of sheep skin and coat structure », *Journal of Livestock Science* 12:141-146 (dix brebis de 14 mois à laine fine, huit régions : les follicules obliques sur la cuisse, perpendiculaires à la peau ailleurs, sans angle chiffré) : <https://doi.org/10.33259/JLivestSci.2021.141-146>
 - Lyne et Hollis 1968, « The skin of the sheep: a comparison of body regions », *Australian Journal of Biological Sciences* 21:499-527 (le nombre de follicules par millimètre carré selon la région et la race, tableau 4 ; des follicules obliques dans les coupes, sans angle chiffré) : <https://doi.org/10.1071/BI9680499>
 
 La laine du Nez noir en mouvement, regardée image par image (non copiée dans le dépôt) :
